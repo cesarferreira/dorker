@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - 2026-12-08
+
+### 🚀 Features
+
+- Stop every running instance when dorker stop names none
+- Share images through OCI registries with dorker push and pull
+- Publish the Android Auto template's image with the latest Android Auto in one script
+- Add make publish shortcuts to the Android Auto template
+- Add make publish-aa to publish the Android Auto image from a dorker checkout
+
+### 🐛 Bug Fixes
+
+- Make the Android Auto dev-mode script work on API 37 and Android Auto 18
+- Suggest the full ghcr.io reference when push gets a local name
+- Make dorker rmi of a tag remove only that tag when the image has others
+- Pack the same image into the same parts so a re-push uploads nothing
+- Keep dorker ps columns apart when image or instance names are long
+- Find the instance's adb serial from dorker ps --json in enable-dev-mode.sh
+- Acknowledge APKPure downloads in Android Auto templates
+
+### 📚 Documentation
+
+- Show how to build, push and pull a shared Android Auto image on Mac and Linux
+
+### 🧪 Testing
+
+- Do not assume which worker crashes first in image_mode_startup_failures
 ## [0.1.8] - 2026-11-13
 
 ### 🚀 Features
