@@ -601,8 +601,11 @@ pub fn wait_ready(
                 } else {
                     "was replaced by an unrelated process"
                 };
+                let hint = kvm_problem()
+                    .map(|p| format!("\n\nLikely cause: {p}. Run `dorker doctor` to check."))
+                    .unwrap_or_default();
                 bail!(
-                    "emulator {what} (last seen: {seen})\n\n{}",
+                    "emulator {what} (last seen: {seen})\n\n{}{hint}",
                     log_tail(&store.instance_dir(&inst.id).join("emulator.log"), 15)
                 );
             }
@@ -791,10 +794,124 @@ pub fn log_tail(path: &Path, lines: usize) -> String {
     )
 }
 
+/// Why this process cannot use KVM, with the fix, or `None` when it can (and always on
+/// non-Linux hosts). Opening the device is the authoritative test: being listed in
+/// `/etc/group` does not help a session that started before the user was added.
+pub fn kvm_problem() -> Option<String> {
+    if std::env::consts::OS != "linux" {
+        return None;
+    }
+    let dev = Path::new("/dev/kvm");
+    let open_err = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dev)
+        .err();
+    let user = std::env::var("USER")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .or_else(|| {
+            Command::new("id")
+                .arg("-un")
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        })
+        .unwrap_or_default();
+    let group = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    let session = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    diagnose_kvm(dev.exists(), open_err.as_ref(), &user, &group, &session)
+}
+
+fn diagnose_kvm(
+    exists: bool,
+    open_err: Option<&std::io::Error>,
+    user: &str,
+    etc_group: &str,
+    proc_status: &str,
+) -> Option<String> {
+    if !exists {
+        return Some(
+            "/dev/kvm is missing: enable virtualisation (VT-x/AMD-V) in the BIOS, or nested \
+             virtualisation if this is a VM, and load the kvm module"
+                .into(),
+        );
+    }
+    let err = open_err?;
+    if err.kind() != std::io::ErrorKind::PermissionDenied {
+        return Some(format!("cannot open /dev/kvm: {err}"));
+    }
+    // kvm:x:993:alice,bob
+    let kvm = etc_group.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        (f.len() >= 4 && f[0] == "kvm").then(|| (f[2].to_string(), f[3].to_string()))
+    });
+    let listed = kvm
+        .as_ref()
+        .is_some_and(|(_, members)| members.split(',').any(|m| m.trim() == user));
+    let in_session = kvm.as_ref().is_some_and(|(gid, _)| {
+        proc_status
+            .lines()
+            .find_map(|l| l.strip_prefix("Groups:"))
+            .is_some_and(|g| g.split_whitespace().any(|x| x == gid))
+    });
+    Some(if listed && !in_session {
+        format!(
+            "no permission to use /dev/kvm: {user} is in the kvm group, but this login session \
+             started before that. Log out and back in (or run `newgrp kvm` and retry from that shell)"
+        )
+    } else {
+        format!(
+            "no permission to use /dev/kvm: add {} to the kvm group with \
+             `sudo usermod -aG kvm {}`, then log out and back in",
+            if user.is_empty() { "your user" } else { user },
+            if user.is_empty() { "$USER" } else { user },
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::Dir;
+
+    #[test]
+    fn kvm_diagnosis() {
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let group = "sudo:x:27:alice\nkvm:x:993:alice\n";
+        let stale = "Name:\tdorker\nGroups:\t27 1001\n";
+        let fresh = "Name:\tdorker\nGroups:\t27 993 1001\n";
+
+        assert!(
+            diagnose_kvm(false, None, "alice", group, stale)
+                .unwrap()
+                .contains("missing")
+        );
+        assert_eq!(
+            diagnose_kvm(true, None, "alice", group, stale),
+            None,
+            "opens fine"
+        );
+
+        let m = diagnose_kvm(true, Some(&denied), "alice", group, stale).unwrap();
+        assert!(m.contains("is in the kvm group"), "{m}");
+        assert!(m.contains("newgrp kvm"), "{m}");
+
+        let m = diagnose_kvm(true, Some(&denied), "bob", group, stale).unwrap();
+        assert!(m.contains("sudo usermod -aG kvm bob"), "{m}");
+
+        // In the group for this session yet still denied (e.g. odd device mode): suggest usermod
+        // rather than claiming the session is stale.
+        let m = diagnose_kvm(true, Some(&denied), "alice", group, fresh).unwrap();
+        assert!(!m.contains("newgrp"), "{m}");
+
+        let other = std::io::Error::other("boom");
+        assert!(
+            diagnose_kvm(true, Some(&other), "alice", group, stale)
+                .unwrap()
+                .contains("boom")
+        );
+    }
 
     fn inst() -> Instance {
         Instance {
