@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] - 2026-12-10
+
+### 🐛 Bug Fixes
+
+- Explain /dev/kvm permission problems in doctor and failed runs
 ## [0.2.0] - 2026-12-08
 
 ### 🚀 Features
