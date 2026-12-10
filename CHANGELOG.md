@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-10
+
+### 🚀 Features
+
+- Add FETCH --always to refresh INSTALL files on every build
+
+### 💼 Other
+
+- Locked cargo lock
 ## [0.2.1] - 2026-12-10
 
 ### 🐛 Bug Fixes
