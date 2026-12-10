@@ -271,7 +271,9 @@ PROVISION ./setup.sh  # runs once, against the build emulator
 
 - `FETCH` is for files `INSTALL` needs and you do not commit (a download, say). It runs only
   when one of them is missing, never when it is there, so a cached build downloads nothing.
-  Delete the file, or run the script yourself, to refresh it.
+  Delete the file, or run the script yourself, to refresh it. Write `FETCH --always ./fetch.sh`
+  for a script that keeps the file current (say, to a version pinned in your repo): it runs
+  before every build, and the image is rebuilt only when the file it leaves has changed.
 - `PROVISION` gets the build emulator's adb serial. Use it for setup that needs the device,
   such as turning on a developer mode. An unchanged script is not run again.
 

@@ -43,7 +43,7 @@ SNAPSHOT ready
 CMD launch com.example.app
 ```
 
-Other directives: `DISK`, `DEVICE`, `RESOLUTION`, `HEADLESS`, `GPU`, `FETCH <script>` (creates missing `INSTALL` files), `PROVISION <script>` (runs once against the build emulator). `FETCH` and `PROVISION` run code on the host: build only trusted Dorkerfiles. Paths are relative to the Dorkerfile. Run `dorker run` with no image to rebuild (cache hit if unchanged) and start the current file.
+Other directives: `DISK`, `DEVICE`, `RESOLUTION`, `HEADLESS`, `GPU`, `FETCH [--always] <script>` (creates missing `INSTALL` files; `--always` runs it every build to keep them current), `PROVISION <script>` (runs once against the build emulator). `FETCH` and `PROVISION` run code on the host: build only trusted Dorkerfiles. Paths are relative to the Dorkerfile. Run `dorker run` with no image to rebuild (cache hit if unchanged) and start the current file.
 
 ## Rules
 

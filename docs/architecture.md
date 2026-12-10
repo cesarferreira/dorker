@@ -56,8 +56,8 @@ itself. One crate, synchronous, no daemon.
    version, ABI, resources, device, resolution, headless, GPU mode, `INSTALL` file
    *content* hashes, `PROVISION` script content hashes, settings and snapshot name.
    Identical inputs reuse the image instantly. Paths are not part of it, so moving a
-   project does not rebuild. `FETCH` scripts are not either: they only make the
-   `INSTALL` files that are. `Dorkerfile.lock` records the resolved artifacts and
+   project does not rebuild. `FETCH` scripts are not either: they only make (or,
+   with `--always`, refresh) the `INSTALL` files that are. `Dorkerfile.lock` records the resolved artifacts and
    warns on drift. Because the GPU mode and the ABI differ per machine, an image is
    per machine too.
 5. **Synchronous Rust, no Tokio.** The PRD lists Tokio, but every operation is
@@ -143,7 +143,8 @@ itself. One crate, synchronous, no daemon.
 `dorker build` (and `dorker run` with no image) does, in order:
 
 1. Parse the Dorkerfile; if an `INSTALL` file is missing and a `FETCH` script exists,
-   run it automatically in the CLI (refused through MCP).
+   run it automatically in the CLI (refused through MCP). `FETCH --always` scripts run
+   on every build.
 2. Resolve the system image (offering to install it if missing) and hash the inputs into
    the fingerprint. An image with that id is a cache hit: stop here.
 3. Otherwise check that MCP is not being asked to run `PROVISION` scripts, then boot
