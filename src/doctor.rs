@@ -146,15 +146,14 @@ fn collect() -> Vec<Check> {
                 Some("Run on bare-metal macOS; nested virtualisation is not supported"),
             ),
         }
-    } else if std::path::Path::new("/dev/kvm").exists() {
-        push("acceleration", Level::Ok, "/dev/kvm present".into(), None);
     } else {
-        push(
-            "acceleration",
-            Level::Fail,
-            "/dev/kvm missing".into(),
-            Some("Enable KVM and add your user to the kvm group"),
-        );
+        match crate::runtime::kvm_problem() {
+            None => push("acceleration", Level::Ok, "/dev/kvm usable".into(), None),
+            Some(p) => {
+                let (detail, fix) = p.split_once(": ").unwrap_or(("/dev/kvm unusable", &p));
+                push("acceleration", Level::Fail, detail.to_string(), Some(fix));
+            }
+        }
     }
 
     // Disk space (df -k <dir>: available KiB is column 4)
