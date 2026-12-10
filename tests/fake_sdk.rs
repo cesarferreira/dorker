@@ -2126,6 +2126,59 @@ fn fetch_scripts_run_only_when_an_install_file_is_missing() {
 }
 
 #[test]
+fn fetch_always_runs_every_build_and_rebuilds_only_when_files_change() {
+    let _guard = serial();
+    let f = Fake::new("fetch-always", true);
+    let ctx = f.root.join("ctx-fetch-always");
+    std::fs::create_dir_all(&ctx).unwrap();
+    let log = f.root.join("fetch-always.log");
+    // The script writes whatever `pin` says, like a fetch that follows a pinned version.
+    write_exec(
+        &ctx.join("fetch.sh"),
+        &format!(
+            "#!/bin/sh\necho ran >> {}\ncat pin > a.apk\n",
+            log.display()
+        ),
+    );
+    std::fs::write(ctx.join("pin"), "v1").unwrap();
+    std::fs::write(
+        ctx.join("Dorkerfile"),
+        "FROM android:35\nINSTALL ./a.apk\nFETCH --always ./fetch.sh\n",
+    )
+    .unwrap();
+    let build = || f.run(&["build", ctx.to_str().unwrap()]);
+    let runs = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+
+    let first = build();
+    assert_eq!(code(&first), 0, "{}", text(&first.stderr));
+    assert_eq!(runs(), 1);
+    let id = text(&first.stdout).trim().to_string();
+
+    // The file exists, but --always runs the script again; unchanged output reuses the image.
+    let again = build();
+    assert_eq!(code(&again), 0, "{}", text(&again.stderr));
+    assert_eq!(runs(), 2);
+    assert!(
+        text(&again.stderr).contains("Refreshing INSTALL files with ./fetch.sh"),
+        "{}",
+        text(&again.stderr)
+    );
+    assert_eq!(text(&again.stdout).trim(), id);
+
+    // A new pin changes the file, so the image is rebuilt rather than served stale.
+    std::fs::write(ctx.join("pin"), "v2").unwrap();
+    let bumped = build();
+    assert_eq!(code(&bumped), 0, "{}", text(&bumped.stderr));
+    assert_eq!(runs(), 3);
+    assert_ne!(text(&bumped.stdout).trim(), id);
+}
+
+#[test]
 fn mcp_builds_refuse_host_scripts() {
     use std::io::Write;
     use std::process::Stdio;

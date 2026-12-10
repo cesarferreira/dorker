@@ -572,8 +572,10 @@ fn run_script(
 }
 
 /// `FETCH` scripts create `INSTALL` files that are missing (for example by downloading them).
-/// They run only when a file is missing, so a cached build downloads nothing and a build stays
-/// reproducible; delete the file, or run the script yourself, to refresh it.
+/// A plain `FETCH` runs only when a file is missing, so a cached build downloads nothing; delete
+/// the file, or run the script yourself, to refresh it. `FETCH --always` runs before every build,
+/// for scripts that keep a file current (say, to a pinned version); the image is still reused when
+/// the files it leaves are unchanged, because `INSTALL` files are hashed into the image id.
 fn run_fetches(df: &Dorkerfile, context: &Path) -> Result<()> {
     let missing = |df: &Dorkerfile| -> Vec<String> {
         df.installs
@@ -583,18 +585,29 @@ fn run_fetches(df: &Dorkerfile, context: &Path) -> Result<()> {
             .collect()
     };
     let wanted = missing(df);
-    if wanted.is_empty() || df.fetches.is_empty() {
+    let due: Vec<&dorkerfile::Fetch> = df
+        .fetches
+        .iter()
+        .filter(|f| f.always || !wanted.is_empty())
+        .collect();
+    if due.is_empty() {
         return Ok(());
     }
-    authorize_scripts("FETCH", &df.fetches)?;
+    let paths: Vec<String> = due.iter().map(|f| f.path.clone()).collect();
+    authorize_scripts("FETCH", &paths)?;
     let cfg = errors::with(errors::CONFIG);
-    for written in &df.fetches {
+    for fetch in due {
+        let written = &fetch.path;
         let path = resolve_directive_path(context, written, "FETCH").map_err(cfg)?;
         require_executable(&path, written, "FETCH").map_err(cfg)?;
-        eprintln!(
-            "Fetching missing files ({}) with {written}",
-            wanted.join(", ")
-        );
+        if wanted.is_empty() {
+            eprintln!("Refreshing INSTALL files with {written} (FETCH --always)");
+        } else {
+            eprintln!(
+                "Fetching missing files ({}) with {written}",
+                wanted.join(", ")
+            );
+        }
         let script = ResolvedApk {
             written: written.clone(),
             path,

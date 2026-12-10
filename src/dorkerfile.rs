@@ -38,6 +38,16 @@ pub struct Setting {
     pub value: String,
 }
 
+/// A `FETCH` host script that creates `INSTALL` files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetch {
+    /// Script path exactly as written (relative to the build context).
+    pub path: String,
+    /// `FETCH --always`: run before every build, not only when an `INSTALL` file is missing,
+    /// so a script that refreshes a file (for example to a newly pinned version) is not skipped.
+    pub always: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cmd {
     /// Launch the launcher activity of a package after startup.
@@ -57,8 +67,9 @@ pub struct Dorkerfile {
     pub gpu: Option<String>,
     /// APK paths exactly as written (relative to the build context).
     pub installs: Vec<String>,
-    /// Host scripts that create missing `INSTALL` files (run only when one is missing).
-    pub fetches: Vec<String>,
+    /// Host scripts that create `INSTALL` files (run when one is missing, or always with
+    /// `--always`).
+    pub fetches: Vec<Fetch>,
     /// Host scripts run against the build emulator, in order, exactly as written.
     pub provisions: Vec<String>,
     pub settings: Vec<Setting>,
@@ -403,8 +414,19 @@ pub fn parse(file: &str, source: &str) -> Result<Dorkerfile, ParseError> {
                 d.installs.push(args[0].text.clone());
             }
             "FETCH" => {
-                need(1)?;
-                d.fetches.push(args[0].text.clone());
+                let always = args.first().is_some_and(|t| t.text == "--always");
+                let rest = &args[usize::from(always)..];
+                if rest.len() != 1 || rest[0].text.starts_with("--") {
+                    return Err(err(
+                        first.col,
+                        "FETCH expects: FETCH [--always] <script>".into(),
+                        None,
+                    ));
+                }
+                d.fetches.push(Fetch {
+                    path: rest[0].text.clone(),
+                    always,
+                });
             }
             "PROVISION" => {
                 need(1)?;
@@ -564,10 +586,20 @@ mod tests {
 
     #[test]
     fn fetch_is_repeatable_and_needs_one_path() {
-        let d = p("FROM android:35\nFETCH ./a.sh\nFETCH ./b.sh\n").unwrap();
-        assert_eq!(d.fetches, vec!["./a.sh", "./b.sh"]);
+        let d = p("FROM android:35\nFETCH ./a.sh\nFETCH --always ./b.sh\n").unwrap();
+        let fetch = |path: &str, always| Fetch {
+            path: path.into(),
+            always,
+        };
+        assert_eq!(
+            d.fetches,
+            vec![fetch("./a.sh", false), fetch("./b.sh", true)]
+        );
         assert!(p("FROM android:35\nFETCH\n").is_err());
         assert!(p("FROM android:35\nFETCH a b\n").is_err());
+        assert!(p("FROM android:35\nFETCH --always\n").is_err());
+        assert!(p("FROM android:35\nFETCH --sometimes ./a.sh\n").is_err());
+        assert!(p("FROM android:35\nFETCH ./a.sh --always\n").is_err());
     }
 
     #[test]
