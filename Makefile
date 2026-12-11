@@ -1,4 +1,4 @@
-.PHONY: all build build-release install install-release clean test check fmt lint run demo release publish-aa publish-aa-fresh
+.PHONY: all build build-release install clean test check fmt lint run demo release publish-aa publish-aa-fresh
 
 LEVEL ?= minor
 
@@ -13,12 +13,8 @@ build:
 build-release:
 	cargo build --release
 
-# Install debug binary to ~/.cargo/bin
-install:
-	CARGO_INCREMENTAL=0 cargo install --path . --locked --bins --debug --force
-
 # Install release binary to ~/.cargo/bin
-install-release:
+install:
 	CARGO_INCREMENTAL=0 cargo install --path . --locked --bins --force
 
 # Clean build artifacts
@@ -71,10 +67,10 @@ AA_REPO ?= $(or $(DORKER_PUBLISH_REPO),ghcr.io/cesarferreira/gearhead)
 AA_API ?= 37
 AA_DIR := .publish/android-auto
 
-publish-aa: install-release
+publish-aa: install
 	dorker init --template android-auto-with-dev-mode $(AA_DIR) --force
 	$(MAKE) -C $(AA_DIR) publish REPO=$(AA_REPO) API=$(AA_API)
 
-publish-aa-fresh: install-release
+publish-aa-fresh: install
 	dorker init --template android-auto-with-dev-mode $(AA_DIR) --force
 	$(MAKE) -C $(AA_DIR) publish-fresh REPO=$(AA_REPO) API=$(AA_API)

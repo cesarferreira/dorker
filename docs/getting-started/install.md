@@ -25,13 +25,13 @@ cargo install --path . --locked
 Or, with the Makefile:
 
 ```bash
-make install-release
+make install
 ```
 
 A debug install compiles faster and produces a larger binary:
 
 ```bash
-make install
+CARGO_INCREMENTAL=0 cargo install --path . --locked --bins --debug --force
 ```
 
 Run without installing:

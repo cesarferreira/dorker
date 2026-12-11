@@ -6,8 +6,7 @@ Common tasks go through the `Makefile`:
 make           # check + build + test
 make build     # debug build
 make build-release
-make install   # install debug binary
-make install-release
+make install   # install release binary
 make run ARGS="doctor"
 make check     # cargo check + clippy
 make fmt       # format
