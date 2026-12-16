@@ -2,10 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-16
 
-- Add `dorker i` to fuzzy-search and launch Android Auto combinations, remember the last pair, and reuse running emulators or cached images. Use `--rebuild` for a fresh build.
+### 🚀 Features
 
+- Make install use the release recipe
+- Launch cached Android Auto combinations with dorker i
+- Name emulators by API and Android Auto version and target them with dorker adb
+
+### 📚 Documentation
+
+- Show dorker i in Quickstart and explain picker statuses
+
+### 🧪 Testing
+
+- Isolate orphan cleanup from live emulators and avoid leaked child processes
 ## [0.3.0] - 2026-12-10
 
 ### 🚀 Features
