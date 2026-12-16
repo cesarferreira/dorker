@@ -68,6 +68,11 @@ pub struct Instance {
     pub name: String,
     pub image: String,
     pub api: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_minor: Option<u32>,
+    /// Full Android Auto version selected by the interactive launcher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android_auto: Option<String>,
     pub flavour: String,
     pub abi: String,
     pub memory_mb: u64,
@@ -457,6 +462,8 @@ mod tests {
             width: 1080,
             height: 2400,
             gpu: "swiftshader_indirect".into(),
+            api_minor: None,
+            android_auto: None,
             image_id: None,
             snapshot: None,
             owner: None,

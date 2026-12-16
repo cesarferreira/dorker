@@ -247,6 +247,21 @@ The second Enter launches in the background. Missing files are downloaded automa
 - **Downloaded**: build from the local Android Auto bundle, then launch.
 - **Available**: download the bundle, build the image, then launch.
 
+New instances get names like `api37.2-aa18.1` (Android API 37.2, Android Auto 18.1).
+`dorker ps` shows the full version alongside the ADB serial. Use the name or instance ID
+instead of looking up that serial:
+
+```bash
+dorker adb api37.2-aa18.1 shell
+dorker adb api37.2-aa18.1 install -r ./app-debug.apk
+dorker adb api37.2-aa18.1 logcat
+dorker stop api37.2-aa18.1
+```
+
+Generated names get `-2`, `-3`, etc. when needed. Use `dorker i --name dashboard` to
+pick a specific name. The launcher sets the AVD display label and Android device name;
+`adb devices` still shows the serial (for example, `emulator-5554`).
+
 `dorker i --rebuild` assembles a fresh image and launches a new instance without stopping
 any existing one. Use `dorker stop <instance-id>` to discard the launched instance;
 the assembled image remains cached. Changes to the bundle, recipe, SDK image revision
@@ -379,7 +394,7 @@ architecture gets an error that names the architectures the tag has.
 gh auth refresh -s read:packages                                  # once
 dorker run -d --name aa ghcr.io/your-org/gearhead:37-aa18.0       # pulls the first time
 dorker exec aa "netstat -tln | grep 5277"                         # head unit server is up
-adb -s "$(dorker ps | awk '$2 == "aa" { print $5 }')" forward tcp:5277 tcp:5277   # for a head unit (DHU, openDHU)
+dorker adb aa forward tcp:5277 tcp:5277                           # for a head unit (DHU, openDHU)
 ```
 
 The first run downloads about 2.4 GB (3.5 GB unpacked); later runs use the local copy and

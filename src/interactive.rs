@@ -324,12 +324,17 @@ fn recipe(android: &str) -> String {
     format!("FROM {android}\n{settings}\n")
 }
 
-fn running(store: &store::Store, image: &str) -> Result<Option<store::Instance>> {
+fn running(
+    store: &store::Store,
+    image: &str,
+    name: Option<&str>,
+) -> Result<Option<store::Instance>> {
     Ok(store
         .load_all()?
         .into_iter()
         .filter(|inst| {
             inst.image_id.as_deref() == Some(image)
+                && name.is_none_or(|n| inst.name == n)
                 && inst.owner.is_none()
                 && inst.state == store::State::Ready
                 && runtime::is_our_process(inst)
@@ -344,6 +349,7 @@ fn mark_cached(
     source: &str,
     root: &Path,
     choices: &mut [(String, Status)],
+    name: Option<&str>,
 ) -> Result<()> {
     let df = dorkerfile::parse("Dorkerfile", source)?;
     let Ok(sys) = sdk.resolve(&df.from) else {
@@ -372,7 +378,7 @@ fn mark_cached(
             provisions: &[],
         });
         if let Some(image) = images.iter().find(|m| m.fingerprint == fingerprint) {
-            *status = if running(store, &image.id)?.is_some() {
+            *status = if running(store, &image.id, name)?.is_some() {
                 Status::Running
             } else {
                 Status::Ready
@@ -382,7 +388,8 @@ fn mark_cached(
     Ok(())
 }
 
-pub fn run(rebuild: bool) -> Result<i32> {
+pub fn run(rebuild: bool, name: Option<String>) -> Result<i32> {
+    commands::validate_name(name.as_deref())?;
     let sdk = sdk::Sdk::locate()?;
     let store = store::Store::open()?;
     let root = store.root().join("interactive");
@@ -400,7 +407,7 @@ pub fn run(rebuild: bool) -> Result<i32> {
     fs::create_dir_all(&root)?;
     let source = recipe(&android);
     let mut choices = auto_versions(&root)?;
-    mark_cached(&store, &sdk, &source, &root, &mut choices)?;
+    mark_cached(&store, &sdk, &source, &root, &mut choices, name.as_deref())?;
     let style = Style::stderr();
     if rebuild {
         eprintln!(
@@ -434,16 +441,18 @@ pub fn run(rebuild: bool) -> Result<i32> {
         timeout: 300,
         pull: true,
     })?;
-    let inst = match running(&store, &image.id)? {
+    let full_version = version.trim_end_matches("-release");
+    let inst = match running(&store, &image.id, name.as_deref())? {
         Some(inst) if !rebuild => {
             eprintln!("{}", style.cyan("Already running"));
             inst
         }
         _ => {
-            commands::start(
+            let started = commands::start(
                 &commands::RunArgs {
                     image: image.id,
-                    name: None,
+                    name,
+                    android_auto: Some(full_version.to_owned()),
                     detach: true,
                     rm: true,
                     memory: None,
@@ -459,18 +468,36 @@ pub fn run(rebuild: bool) -> Result<i32> {
                     quiet: false,
                 },
                 false,
-            )?
-            .inst
+            )?;
+            let inst = started.inst;
+            if let Err(err) = build::adb_checked(
+                &sdk,
+                &inst.serial(),
+                &[
+                    "shell",
+                    "settings",
+                    "put",
+                    "global",
+                    "device_name",
+                    &inst.name,
+                ],
+                "setting Android device name",
+            ) {
+                eprintln!("warning: {err}");
+            }
+            inst
         }
     };
     if let Err(e) = fs::write(last, format!("{android}\n{version}\n")) {
         eprintln!("Could not save last selection: {e}");
     }
     eprintln!(
-        "{} · ADB: {} · Stop: dorker stop {}",
+        "{} is ready\n  Android        API {}\n  Android Auto   {}\n  ADB            {}\n  Stop           dorker stop {}",
         style.green_bold(&inst.name),
+        sdk::version_label(inst.api, inst.api_minor),
+        full_version,
         inst.serial(),
-        inst.id
+        inst.name
     );
     println!("{}", inst.id);
     Ok(0)

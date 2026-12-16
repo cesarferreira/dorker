@@ -459,6 +459,8 @@ fn build_new(
         width: df.resolution.0,
         height: df.resolution.1,
         gpu: df.gpu_mode(),
+        api_minor: None,
+        android_auto: None,
         image_id: None,
         snapshot: None,
         owner: None,

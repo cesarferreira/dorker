@@ -11,6 +11,7 @@ Day-to-day commands. Flags for a command are in `dorker <command> --help`. Most 
 | `dorker pull android:35` | Install a system image. With no argument, install the `FROM` image of `./Dorkerfile` |
 | `dorker build -t myapp:latest .` | Build an image from a Dorkerfile |
 | `dorker i` | Fuzzy-search Android and Android Auto, then launch in the background or show the running instance. Remembers the last pair. Alias for `dorker interactive` |
+| `dorker i --name dashboard` | Start or reuse the selected pair under this exact name instead of `api37.2-aa18.1` |
 | `dorker i --rebuild` | Rebuild and launch a fresh instance even if the pair is running |
 | `dorker images` | List built images |
 | `dorker rmi <image>` | Remove a tag. When it is the image's last tag, or you name the image id, remove the image |
@@ -24,11 +25,12 @@ Day-to-day commands. Flags for a command are in `dorker <command> --help`. Most 
 | Command | What it does |
 |---|---|
 | `dorker run -d --name t1` | Build the Dorkerfile in this folder (a cache hit when nothing changed) and start it |
-| `dorker run -d --name t1 android:35` | Start a plain system image |
+| `dorker run -d --name t1 android:35` | Start a plain system image. Without `--name`, names default to `api35`, `api35-2`, etc. |
 | `dorker run -d --name t1 myapp:latest` | Start a built image by name |
 | `dorker run --rm` | Run in the foreground and remove the instance on Ctrl-C |
 | `dorker run --logs` | Also stream logcat |
-| `dorker ps` | List instances |
+| `dorker ps` | List instances, including API and full Android Auto versions when known. `--json` includes `android` and `android_auto` |
+| `dorker adb t1 logcat -d` | Run `adb -s <serial> logcat -d` on a ready instance by name or ID. Pass adb commands, not global options |
 | `dorker exec t1 "getprop ro.build.version.sdk"` | Run a shell command in the guest. The exit status is the guest command's |
 | `dorker install t1 ./app.apk` | Install an APK into a running instance |
 | `dorker screenshot t1 shot.png` | Capture a PNG. Waits up to 10s for a non-blank frame |

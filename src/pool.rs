@@ -781,6 +781,7 @@ impl Pool {
             json: false,
             pull: self.pull,
             logs: false,
+            android_auto: None,
             owner: Some(RunOwner {
                 run_id: self.run_id.clone(),
                 worker: index,
@@ -1413,6 +1414,7 @@ mod tests {
                 json: false,
                 pull: false,
                 logs: false,
+                android_auto: None,
                 owner: None,
                 cancel: None,
                 quiet: true,

@@ -44,6 +44,7 @@ if [ -n "$serial" ]; then
 fi
 echo "$*" >> "$FAKE_PIDDIR/adb.log"
 case "$1" in
+  probe) printf '%s\n' "$serial" "$#" "$2" "$3"; exit 7 ;;
   shell)
     shift
     case "$*" in
@@ -257,6 +258,15 @@ fn full_lifecycle_against_the_fake_sdk() {
     let ps = ps_json(&f);
     assert_eq!(ps.len(), 1);
     assert_eq!(ps[0]["status"], "READY");
+
+    // adb preserves the target, argument boundaries, flags and exit status.
+    let raw = f.run(&["adb", "one", "probe", "-r", "two words"]);
+    assert_eq!(code(&raw), 7, "{}", text(&raw.stderr));
+    assert_eq!(
+        text(&raw.stdout),
+        format!("{}\n3\n-r\ntwo words\n", inst["serial"].as_str().unwrap())
+    );
+    assert_ne!(code(&f.run(&["adb", "one", "-s", "other", "shell"])), 0);
 
     // exec: output and exit-status propagation; --json captures both streams.
     let ex = f.run(&["exec", "one", "pm list packages"]);
@@ -1054,7 +1064,38 @@ fi
     let pair = b"android:35-playstore\n17.9.123-release\n";
     let first = run(&["i"], pair);
     assert!(text(&first.stderr).contains("Built image"));
-    assert!(text(&first.stderr).contains("ADB: emulator-"));
+    assert!(
+        text(&first.stderr)
+            .lines()
+            .any(|line| line.trim_start().starts_with("ADB ") && line.contains("emulator-"))
+    );
+    assert!(text(&first.stderr).contains("dorker stop api35-aa17.9"));
+    let cfg = f
+        .home
+        .join("instances")
+        .join(text(&first.stdout).trim())
+        .join("avd/dorker.avd/config.ini");
+    let config = std::fs::read_to_string(cfg).unwrap();
+    assert!(config.contains("AvdId=dorker\n"));
+    assert!(config.contains("avd.ini.displayname=api35-aa17.9\n"));
+    let device = f.run(&[
+        "adb",
+        "api35-aa17.9",
+        "shell",
+        "settings",
+        "get",
+        "global",
+        "device_name",
+    ]);
+    assert_eq!(text(&device.stdout).trim(), "api35-aa17.9");
+    let row = &ps_json(&f)[0];
+    assert_eq!(row["android"], "35");
+    assert_eq!(row["android_auto"], "17.9.123");
+    let ps = text(&f.run(&["ps"]).stdout);
+    let fields: Vec<_> = ps.lines().nth(1).unwrap().split_whitespace().collect();
+    assert_eq!(fields[1], "api35-aa17.9");
+    assert_eq!(fields[4], row["serial"]);
+    assert_eq!(&fields[5..], &["35", "17.9.123"]);
     assert_eq!(
         std::fs::read(f.home.join("interactive/last")).unwrap(),
         pair
@@ -1082,7 +1123,15 @@ fi
     let rebuilt = run(&["i", "--rebuild"], pair);
     assert!(text(&rebuilt.stderr).contains("Built image"));
     assert_ne!(rebuilt.stdout, cached.stdout);
+    assert!(text(&rebuilt.stderr).contains("api35-aa17.9-2 is ready"));
     assert_eq!(ps_json(&f).len(), 2);
+    let named = run(&["i", "--name", "dashboard"], pair);
+    assert!(text(&named.stderr).contains("dashboard is ready"));
+    assert_eq!(
+        run(&["i", "--name", "dashboard"], pair).stdout,
+        named.stdout
+    );
+    assert_eq!(ps_json(&f).len(), 3);
     assert_eq!(
         std::fs::read_to_string(f.root.join("downloads"))
             .unwrap()

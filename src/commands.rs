@@ -14,6 +14,7 @@ use std::time::Duration;
 pub struct RunArgs {
     pub image: String,
     pub name: Option<String>,
+    pub android_auto: Option<String>,
     pub detach: bool,
     pub rm: bool,
     pub memory: Option<String>,
@@ -56,6 +57,8 @@ pub fn instance_json(
     serde_json::json!({
         "id": inst.id,
         "name": inst.name,
+        "android": crate::sdk::version_label(inst.api, inst.api_minor),
+        "android_auto": inst.android_auto,
         "image": inst.image,
         "status": inst.state.as_str(),
         "serial": inst.serial(),
@@ -76,12 +79,35 @@ fn host_cpus() -> u32 {
         .unwrap_or(1)
 }
 
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+fn default_name(api: &str, android_auto: Option<&str>, instances: &[Instance]) -> String {
+    let mut base = format!("api{api}");
+    if let Some((series, _)) = android_auto.and_then(|v| v.rsplit_once('.')) {
+        base.push_str("-aa");
+        base.push_str(series);
+    }
+    let mut name = base.clone();
+    let mut n = 2;
+    while instances.iter().any(|i| i.name == name) {
+        name = format!("{base}-{n}");
+        n += 1;
+    }
+    name
+}
+
+pub(crate) fn validate_name(name: Option<&str>) -> Result<()> {
+    if let Some(n) = name {
+        if n.is_empty()
+            || n.len() > 64
+            || !n
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        {
+            return Err(errors::with(errors::CONFIG)(anyhow::anyhow!(
+                "invalid --name {n:?}: use letters, digits, '-', '_' or '.'"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Replace `key = value` (the emulator normalises spacing) in an AVD config.
@@ -240,13 +266,7 @@ pub fn start_in(store: Store, sdk: Sdk, a: &RunArgs, force_cold: bool) -> Result
             host_cpus()
         )));
     }
-    if let Some(n) = &a.name {
-        if !valid_name(n) {
-            return Err(cfg(anyhow::anyhow!(
-                "invalid --name {n:?}: use letters, digits, '-', '_' or '.'"
-            )));
-        }
-    }
+    validate_name(a.name.as_deref())?;
 
     // Decide the boot mode. A snapshot is only restored when everything the
     // emulator compares (hardware config, system image, emulator build) matches.
@@ -294,11 +314,15 @@ pub fn start_in(store: Store, sdk: Sdk, a: &RunArgs, force_cold: bool) -> Result
     }
     .map_err(errors::with(errors::CONFLICT))?;
     let id = new_id();
-    let name = a
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("android-{}", &id[..6]));
-    if store.load_all()?.iter().any(|i| i.name == name) {
+    let instances = store.load_all()?;
+    let name = a.name.clone().unwrap_or_else(|| {
+        default_name(
+            &crate::sdk::version_label(sys.api, sys.minor),
+            a.android_auto.as_deref(),
+            &instances,
+        )
+    });
+    if instances.iter().any(|i| i.name == name) {
         return Err(errors::with(errors::CONFLICT)(anyhow::anyhow!(
             "instance name {name:?} is already in use\n\nRun `dorker rm {name}` or pick another --name."
         )));
@@ -330,6 +354,8 @@ pub fn start_in(store: Store, sdk: Sdk, a: &RunArgs, force_cold: bool) -> Result
         width,
         height,
         gpu,
+        api_minor: sys.minor,
+        android_auto: a.android_auto.clone(),
         image_id: image_meta.as_ref().map(|m| m.id.clone()),
         snapshot,
         owner: a.owner.clone(),
@@ -342,10 +368,12 @@ pub fn start_in(store: Store, sdk: Sdk, a: &RunArgs, force_cold: bool) -> Result
                 let dst = store.instance_dir(&inst.id).join("avd");
                 crate::log::vlog!("cloning image {} to {}", m.id, dst.display());
                 runtime::clone_avd_home(&images::avd_home(&store, &m.id), &dst, m.api)?;
+                let cfg = dst
+                    .join(format!("{}.avd", runtime::AVD_NAME))
+                    .join("config.ini");
+                // The display label is per clone. Changing AvdId would invalidate snapshots.
+                patch_config(&cfg, "avd.ini.displayname", &inst.name)?;
                 if overridden {
-                    let cfg = dst
-                        .join(format!("{}.avd", runtime::AVD_NAME))
-                        .join("config.ini");
                     patch_config(&cfg, "hw.ramSize", &memory_mb.to_string())?;
                     patch_config(&cfg, "hw.cpu.ncore", &cpus.to_string())?;
                 }
@@ -370,7 +398,7 @@ pub fn start_in(store: Store, sdk: Sdk, a: &RunArgs, force_cold: bool) -> Result
             "Starting {} ({}, API {} {}, {}MB, {} cpus) on {}",
             inst.name,
             inst.id,
-            inst.api,
+            crate::sdk::version_label(inst.api, inst.api_minor),
             inst.flavour,
             inst.memory_mb,
             inst.cpus,
@@ -1022,6 +1050,7 @@ pub fn ps(all: bool, json: bool) -> Result<i32> {
                 serde_json::json!({
                     "id": i.id, "name": i.name, "image": i.image, "status": i.state.as_str(),
                     "serial": i.serial(), "adb_port": i.adb_port(), "pid": i.pid,
+                    "android": crate::sdk::version_label(i.api, i.api_minor), "android_auto": i.android_auto,
                 })
             })
             .collect();
@@ -1029,6 +1058,7 @@ pub fn ps(all: bool, json: bool) -> Result<i32> {
         return Ok(0);
     }
     let st = crate::style::Style::stdout();
+    let versions = list.iter().any(|i| i.android_auto.is_some());
     // Long names (registry images, generated instance names) widen their column, so the
     // columns stay separated and `awk '{ print $5 }'` keeps working.
     let name_w = list
@@ -1046,8 +1076,16 @@ pub fn ps(all: bool, json: bool) -> Result<i32> {
     println!(
         "{}",
         st.dim(&format!(
-            "{:<14}{:<name_w$}{:<image_w$}{:<10}ADB",
-            "ID", "NAME", "IMAGE", "STATUS"
+            "{:<14}{:<name_w$}{:<image_w$}{:<10}{}",
+            "ID",
+            "NAME",
+            "IMAGE",
+            "STATUS",
+            if versions {
+                "ADB             ANDROID   ANDROID AUTO"
+            } else {
+                "ADB"
+            }
         ))
     );
     for i in &list {
@@ -1062,7 +1100,15 @@ pub fn ps(all: bool, json: bool) -> Result<i32> {
             st.bold(&format!("{:<name_w$}", i.name)),
             i.image,
             st.status(i.state.as_str(), &format!("{:<10}", i.state.as_str())),
-            adb
+            if versions {
+                format!(
+                    "{adb:<16}{:<10}{}",
+                    crate::sdk::version_label(i.api, i.api_minor),
+                    i.android_auto.as_deref().unwrap_or("-")
+                )
+            } else {
+                adb
+            }
         );
     }
     Ok(0)
@@ -1101,6 +1147,21 @@ pub(crate) fn ready_instance_locked(store: &Store, id: &str) -> Result<Instance>
 
 fn code_of(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(1)
+}
+
+pub fn adb(key: &str, args: &[std::ffi::OsString]) -> Result<i32> {
+    let (sdk, inst) = ready_instance(key)?;
+    if args
+        .first()
+        .is_some_and(|arg| arg.as_encoded_bytes().starts_with(b"-"))
+    {
+        bail!("expected an adb command, not a global option; dorker selects the device");
+    }
+    let status = runtime::adb(&sdk, &inst.serial())
+        .args(args)
+        .status()
+        .context("running adb")?;
+    Ok(code_of(status))
 }
 
 pub fn exec(key: &str, command: &[String], json: bool) -> Result<i32> {
@@ -1406,6 +1467,15 @@ pub fn rm(key: &str, force: bool) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_names_keep_api_minor_and_auto_series() {
+        assert_eq!(
+            default_name("37.2", Some("18.1.664444"), &[]),
+            "api37.2-aa18.1"
+        );
+        assert_eq!(default_name("36", None, &[]), "api36");
+    }
 
     /// A raw screencap frame: 12-byte header (w, h, format) plus RGBA pixels.
     fn frame(w: u32, h: u32, pixel: impl Fn(usize) -> [u8; 4]) -> Vec<u8> {

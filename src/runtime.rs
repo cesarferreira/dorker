@@ -65,7 +65,7 @@ pub fn render_avd_config(inst: &Instance, image: &SystemImage) -> String {
     let gpu_mode = inst.gpu.as_str();
     let lines = [
         format!("AvdId={AVD_NAME}"),
-        format!("avd.ini.displayname={AVD_NAME}"),
+        format!("avd.ini.displayname={}", inst.name),
         "avd.ini.encoding=UTF-8".to_string(),
         format!("abi.type={}", image.abi),
         format!(
@@ -934,6 +934,8 @@ mod tests {
             width: 1080,
             height: 2400,
             gpu: "swiftshader_indirect".into(),
+            api_minor: None,
+            android_auto: None,
             image_id: None,
             snapshot: None,
             owner: None,

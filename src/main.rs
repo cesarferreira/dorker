@@ -58,6 +58,9 @@ enum Command {
     /// Pick Android and Android Auto versions and launch a background emulator
     #[command(visible_alias = "i")]
     Interactive {
+        /// Name this emulator instead of generating a name from the versions
+        #[arg(long)]
+        name: Option<String>,
         /// Rebuild the image and launch a new instance even if one is already running
         #[arg(long)]
         rebuild: bool,
@@ -312,6 +315,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Run adb against a ready instance by name or ID, e.g. dorker adb t1 shell
+    Adb {
+        instance: String,
+        /// adb command and arguments (the serial is supplied by dorker)
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// Run an Android shell command in an instance
     Exec {
         /// Print {exit_code, stdout, stderr} as JSON (put before the instance)
@@ -453,7 +463,7 @@ fn run(cli: Cli) -> Result<i32> {
     }
     match cli.command {
         Command::Doctor { json } => doctor::run(json),
-        Command::Interactive { rebuild } => interactive::run(rebuild),
+        Command::Interactive { rebuild, name } => interactive::run(rebuild, name),
         Command::Run {
             image,
             file,
@@ -483,6 +493,7 @@ fn run(cli: Cli) -> Result<i32> {
                 json,
                 pull,
                 logs,
+                android_auto: None,
                 owner: None,
                 cancel: None,
                 quiet: false,
@@ -619,6 +630,7 @@ fn run(cli: Cli) -> Result<i32> {
             json,
         }),
         Command::Ps { all, json } => commands::ps(all, json),
+        Command::Adb { instance, args } => commands::adb(&instance, &args),
         Command::Exec {
             json,
             instance,

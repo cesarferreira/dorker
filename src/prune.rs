@@ -464,6 +464,8 @@ mod tests {
             width: 1080,
             height: 2400,
             gpu: "swiftshader_indirect".into(),
+            api_minor: None,
+            android_auto: None,
             image_id: None,
             snapshot: None,
             owner: None,
