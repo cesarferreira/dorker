@@ -52,6 +52,8 @@ case "$1" in
         if [ -f "$FAKE_PIDDIR/$port.reboot" ]; then rm -f "$FAKE_PIDDIR/$port.reboot"; exit 1; fi
         if [ -n "$FAKE_NOT_BOOTING" ]; then echo 0; else echo 1; fi ;;
       "getprop ro.build.version.sdk") echo 35 ;;
+      "settings put "*) echo "$5" > "$FAKE_PIDDIR/$port.$3.$4" ;;
+      "settings get "*) cat "$FAKE_PIDDIR/$port.$3.$4" ;;
       "pm path android") echo "package:/system/framework/framework-res.apk" ;;
       sync) ;;
       "sh -c 'exit 7'") exit 7 ;;
@@ -171,6 +173,10 @@ impl Fake {
     fn live_emulators(&self) -> Vec<u32> {
         let mut live = Vec::new();
         for e in std::fs::read_dir(&self.piddir).unwrap().flatten() {
+            // Settings and other fake adb output can also be numeric (including zero).
+            if !e.path().extension().is_some_and(|ext| ext == "pid") {
+                continue;
+            }
             if let Ok(s) = std::fs::read_to_string(e.path()) {
                 if let Ok(pid) = s.trim().parse::<u32>() {
                     let alive = Command::new("kill")
@@ -975,6 +981,123 @@ fn pull_lists_what_exists_when_nothing_matches() {
         text(&out.stderr).contains("publishes no stable system image for android:99"),
         "{}",
         text(&out.stderr)
+    );
+}
+
+#[test]
+fn interactive_launcher_reuses_running_instances_and_cached_images_offline() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let _guard = serial();
+    let f = Fake::new("interactive", true);
+    let base = f.sdk.join("system-images/android-35");
+    std::fs::rename(base.join("google_apis"), base.join("google_apis_playstore")).unwrap();
+    write_exec(&f.sdk.join("cmdline-tools/latest/bin/android"), ANDROID_CLI);
+    let listing = repo_listing(&f);
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(f.root.join("app.xapk")).unwrap());
+    zip.start_file("base.apk", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"apk").unwrap();
+    zip.finish().unwrap();
+    write_exec(
+        &f.root.join("apkeep"),
+        r#"#!/bin/sh
+set -eu
+[ ! -f offline ] || exit 1
+if [ "$7" = -l ]; then
+  echo '| 17.9.123-release, 18.1.444-release'
+else
+  echo "$2" >> downloads
+  cp app.xapk "$7/$2.xapk"
+fi
+"#,
+    );
+    let run = |args: &[&str], answers: &[u8]| {
+        let mut child = f
+            .cmd(args)
+            .current_dir(&f.root)
+            .env(
+                "PATH",
+                format!("{}:{}", f.root.display(), std::env::var("PATH").unwrap()),
+            )
+            .env("FAKE_LIST_FILE", &listing)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(answers).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(code(&out), 0, "{}", text(&out.stderr));
+        out
+    };
+    let cancel = run(&["i"], b"android:35-playstore\n\n");
+    assert!(!f.root.join("downloads").exists());
+    let menu = text(&cancel.stderr)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        menu.contains("android:37.0-playstore [not downloaded]"),
+        "{menu}"
+    );
+    assert!(menu.contains("android:35-playstore [downloaded]"));
+    assert!(menu.contains("18.1.444-release [not downloaded]"));
+    let pair = b"android:35-playstore\n17.9.123-release\n";
+    let first = run(&["i"], pair);
+    assert!(text(&first.stderr).contains("Built image"));
+    assert!(text(&first.stderr).contains("ADB: emulator-"));
+    assert_eq!(
+        std::fs::read(f.home.join("interactive/last")).unwrap(),
+        pair
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("downloads")).unwrap(),
+        "com.google.android.projection.gearhead@17.9.123-release\n"
+    );
+    assert!(!f.root.join("Dorkerfile").exists());
+    std::fs::write(f.root.join("offline"), "").unwrap();
+    let again = run(&["i"], pair);
+    assert!(text(&again.stderr).contains("[running]"));
+    assert!(text(&again.stderr).contains("Already running"));
+    assert!(!first.stdout.is_empty());
+    assert_eq!(again.stdout, first.stdout);
+    assert_eq!(ps_json(&f).len(), 1);
+
+    let stop = f.run(&["stop", text(&first.stdout).trim()]);
+    assert_eq!(code(&stop), 0, "{}", text(&stop.stderr));
+    let cached = run(&["i"], pair);
+    assert!(text(&cached.stderr).contains("[ready to launch]"));
+    assert!(text(&cached.stderr).contains("Using cached image"));
+    assert_ne!(cached.stdout, first.stdout);
+
+    let rebuilt = run(&["i", "--rebuild"], pair);
+    assert!(text(&rebuilt.stderr).contains("Built image"));
+    assert_ne!(rebuilt.stdout, cached.stdout);
+    assert_eq!(ps_json(&f).len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("downloads"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    // Changing the SDK revision invalidates the combination even while the old one runs.
+    std::fs::write(
+        base.join(format!("google_apis_playstore/{}/package.xml", host_abi())),
+        "<localPackage><revision><major>2</major></revision></localPackage>",
+    )
+    .unwrap();
+    let changed = run(&["i"], b"android:35-playstore\n\n");
+    let menu = text(&changed.stderr);
+    assert!(
+        !menu.contains("[running]") && !menu.contains("[ready to launch]"),
+        "{menu}"
+    );
+    assert_eq!(
+        std::fs::read(f.home.join("interactive/last")).unwrap(),
+        pair
     );
 }
 

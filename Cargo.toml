@@ -17,6 +17,8 @@ anyhow = "1"
 base64 = "0.23.1"
 clap = { version = "4", features = ["derive"] }
 ctrlc = { version = "3.5.2", features = ["termination"] }
+dialoguer = { version = "0.12", default-features = false, features = ["fuzzy-select"] }
+fuzzy-matcher = "0.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.0"

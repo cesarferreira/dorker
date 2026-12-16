@@ -244,6 +244,21 @@ fn warn_on_drift(lock_path: &Path, i: &Inputs) {
     }
 }
 
+pub(crate) fn resolve_apks(df: &Dorkerfile, context: &Path) -> Result<Vec<ResolvedApk>> {
+    df.installs
+        .iter()
+        .map(|w| {
+            let path = resolve_in_context(context, w).map_err(errors::with(errors::CONFIG))?;
+            let sha256 = sha256_file(&path)?;
+            Ok(ResolvedApk {
+                written: w.clone(),
+                path,
+                sha256,
+            })
+        })
+        .collect()
+}
+
 pub fn build(a: BuildArgs) -> Result<i32> {
     let meta = build_image(&a)?;
     println!("{}", meta.id);
@@ -289,19 +304,7 @@ pub fn build_image(a: &BuildArgs) -> Result<ImageMeta> {
         );
     }
 
-    let apks: Vec<ResolvedApk> = df
-        .installs
-        .iter()
-        .map(|w| {
-            let path = resolve_in_context(&context, w).map_err(errors::with(errors::CONFIG))?;
-            let sha256 = sha256_file(&path)?;
-            Ok(ResolvedApk {
-                written: w.clone(),
-                path,
-                sha256,
-            })
-        })
-        .collect::<Result<_>>()?;
+    let apks = resolve_apks(&df, &context)?;
 
     // PROVISION scripts run on the host, so they must be executable.
     let provisions: Vec<ResolvedApk> = df

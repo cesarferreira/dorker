@@ -230,6 +230,28 @@ A template is a Dorkerfile plus any helper scripts. Shipped ones:
 `init` never overwrites existing files unless you pass `--force`. New templates are
 welcome as pull requests: see [docs/templates.md](docs/templates.md).
 
+**Launch Android Auto interactively**
+
+`dorker i` (or `dorker interactive`) lists Google Play images for your host, then the
+five newest Android Auto builds from APKPure via `apkeep` (`cargo install apkeep`).
+Both menus mark downloaded versions. Older cached builds remain selectable offline.
+Type to fuzzy-search either list, use ↑/↓ to move, Enter to select, or Esc to cancel.
+The second Enter launches in the background. Missing files are downloaded automatically
+(the Android CLI may accept SDK licences). The last successful pair is selected next time.
+
+- **Running**: show the existing instance and ADB serial instead of launching a duplicate.
+- **Ready to launch**: start a clean instance from the cached image.
+- **Downloaded / not downloaded**: build first, fetching only missing files.
+
+`dorker i --rebuild` assembles a fresh image and launches a new instance without stopping
+any existing one. Use `dorker stop <instance-id>` to discard the launched instance;
+the assembled image remains cached. Changes to the bundle, recipe, SDK image revision
+or emulator version invalidate the cache.
+
+Recipes and bundles stay under `~/.dorker/interactive/`
+(or your configured Dorker home), leaving your project untouched. As with the
+`android-auto` template, the bundle may require ARM64.
+
 **Example: Android Auto with its head unit server running**
 
 ```bash

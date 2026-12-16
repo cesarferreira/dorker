@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- Add `dorker i` to fuzzy-search and launch Android Auto combinations, remember the last pair, and reuse running emulators or cached images. Use `--rebuild` for a fresh build.
+
 ## [0.3.0] - 2026-12-10
 
 ### 🚀 Features

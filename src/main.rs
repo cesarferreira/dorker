@@ -7,6 +7,7 @@ mod doctor;
 mod dorkerfile;
 mod errors;
 mod images;
+mod interactive;
 mod junit;
 mod log;
 mod ls;
@@ -53,6 +54,13 @@ enum Command {
         /// Machine-readable output
         #[arg(long)]
         json: bool,
+    },
+    /// Pick Android and Android Auto versions and launch a background emulator
+    #[command(visible_alias = "i")]
+    Interactive {
+        /// Rebuild the image and launch a new instance even if one is already running
+        #[arg(long)]
+        rebuild: bool,
     },
     /// Build an image from a Dorkerfile
     Build {
@@ -445,6 +453,7 @@ fn run(cli: Cli) -> Result<i32> {
     }
     match cli.command {
         Command::Doctor { json } => doctor::run(json),
+        Command::Interactive { rebuild } => interactive::run(rebuild),
         Command::Run {
             image,
             file,
