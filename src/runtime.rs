@@ -1063,7 +1063,8 @@ mod tests {
         assert_eq!(process_state(&a), ProcState::Foreign);
         // A process whose command line carries the instance's emulator arguments.
         let mut child = Command::new("sh")
-            .args(["-c", "sleep 30; true # -avd dorker -port 5998"])
+            .args(["-c", "read line # -avd dorker -port 5998"])
+            .stdin(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         a.pid = Some(child.id());

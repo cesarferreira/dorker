@@ -147,6 +147,14 @@ impl Fake {
     fn cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_dorker"));
         c.args(args)
+            .env(
+                "PATH",
+                format!(
+                    "{}/bin:{}",
+                    self.root.display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )
             .env("DORKER_HOME", &self.home)
             .env("DORKER_CONFIG", self.root.join("test-config.toml"))
             .env("ANDROID_HOME", &self.sdk)
@@ -2043,6 +2051,18 @@ fn ps_keeps_columns_apart_for_long_image_and_instance_names() {
 fn stop_all_and_orphans_stop_what_dorker_started() {
     let _guard = serial();
     let f = Fake::new("stopall", true);
+    // Orphan discovery scans the host, not just DORKER_HOME. Never let the test's
+    // --yes target another checkout's emulator or a developer's live device.
+    write_exec(
+        &f.root.join("bin/ps"),
+        r#"#!/bin/sh
+if [ "$1" = -ax ]; then
+  command -p ps "$@" | grep -F "$ANDROID_HOME/emulator/emulator"
+else
+  command -p ps "$@"
+fi
+"#,
+    );
     for name in ["a", "b"] {
         assert_eq!(
             code(&f.run(&["run", "-d", "--name", name, "android:35"])),
@@ -2113,6 +2133,22 @@ fn stop_all_and_orphans_stop_what_dorker_started() {
     );
     assert_eq!(f.live_emulators().len(), 1);
 
+    let listed: Vec<_> = text(&refused.stderr)
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .strip_prefix("pid ")?
+                .split_whitespace()
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        f.live_emulators(),
+        "unexpected orphan: refusing to signal it"
+    );
     let done = f.run(&["stop", "--orphans", "--yes"]);
     assert_eq!(code(&done), 0, "{}", text(&done.stderr));
     wait_until("the orphan to exit", || f.live_emulators().is_empty());
