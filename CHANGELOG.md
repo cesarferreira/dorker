@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.2] - 2026-12-16
+
+### 🐛 Bug Fixes
+
+- Find the android CLI on PATH and say why the repository can't be read
 ## [0.3.1] - 2026-12-16
 
 ### 🚀 Features
