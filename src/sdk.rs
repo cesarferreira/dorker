@@ -84,30 +84,58 @@ impl Sdk {
         self.cmdline_tool("sdkmanager")
     }
 
-    /// The `android` CLI (`android sdk install ...`), which replaces `sdkmanager`.
+    /// The `android` CLI (`android sdk install ...`), which replaces `sdkmanager`: the SDK's
+    /// command-line tools first, else the first `android` on `PATH` (it also ships standalone).
     pub fn android_cli(&self) -> Option<PathBuf> {
+        self.android_cli_with_path(std::env::var_os("PATH").as_deref())
+    }
+
+    fn android_cli_with_path(&self, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
         self.cmdline_tool("android")
+            .or_else(|| find_on_path("android", path?))
     }
 
     /// The stable system images Google publishes matching `pattern` (e.g. `system-images/*`),
-    /// read with `android sdk list --all`. `None` when the listing cannot be read (no `android`
-    /// CLI, offline, or the command failed), so callers can fall back.
-    pub fn list_remote_images(&self, pattern: &str) -> Option<Vec<RemoteImage>> {
-        let cli = self.android_cli()?;
-        let out = std::process::Command::new(cli)
+    /// read with `android sdk list --all`. The error says why the listing could not be read (no
+    /// `android` CLI, offline, or the command failed), so callers can fall back and explain.
+    pub fn list_remote_images(&self, pattern: &str) -> Result<Vec<RemoteImage>> {
+        let Some(cli) = self.android_cli() else {
+            bail!(
+                "no `android` CLI under {}/cmdline-tools or on PATH",
+                self.root.display()
+            );
+        };
+        let out = std::process::Command::new(&cli)
             .arg(format!("--sdk={}", self.root.display()))
             .args(["sdk", "list", "--all", pattern])
             .stdin(std::process::Stdio::null())
             .output()
-            .ok()?;
+            .map_err(|e| anyhow::anyhow!("could not run {}: {e}", cli.display()))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let detail = stderr.lines().map(str::trim).find(|l| !l.is_empty());
+            bail!(
+                "`{} sdk list` failed ({}){}",
+                cli.display(),
+                out.status,
+                detail.map(|d| format!(": {d}")).unwrap_or_default()
+            );
+        }
         let images = parse_remote_images(&String::from_utf8_lossy(&out.stdout));
-        (out.status.success() && !images.is_empty()).then_some(images)
+        if images.is_empty() {
+            bail!("`{} sdk list` returned no system images", cli.display());
+        }
+        Ok(images)
     }
 
     /// The best available tool for installing SDK packages: `android` when present, else
     /// the legacy `sdkmanager` (older command-line tools), else none.
     pub fn package_installer(&self) -> Option<Installer> {
-        self.android_cli()
+        self.package_installer_with_path(std::env::var_os("PATH").as_deref())
+    }
+
+    fn package_installer_with_path(&self, path: Option<&std::ffi::OsStr>) -> Option<Installer> {
+        self.android_cli_with_path(path)
             .map(Installer::AndroidCli)
             .or_else(|| self.sdkmanager().map(Installer::SdkManager))
     }
@@ -288,6 +316,16 @@ impl RemoteImage {
 
 /// Stable system images in `android sdk list --all` output. Canary, beta and other
 /// preview directories (`android-CANARY`, `android-37.2-beta1`, ...) are skipped.
+/// The first executable file called `name` in a `PATH`-style directory list.
+fn find_on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path)
+        .map(|dir| dir.join(name))
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
 pub fn parse_remote_images(list_output: &str) -> Vec<RemoteImage> {
     let mut out = Vec::new();
     for line in list_output.lines() {
@@ -677,20 +715,52 @@ Available packages:
     }
 
     #[test]
+    fn android_cli_falls_back_to_path_when_cmdline_tools_lack_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::testutil::Dir::new();
+        let sdk = Sdk {
+            root: d.path().join("sdk"),
+        };
+        let bin = d.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let path = std::env::join_paths([d.path().join("empty"), bin.clone()]).unwrap();
+        std::fs::write(bin.join("android"), b"#!/bin/sh\n").unwrap();
+        assert_eq!(
+            sdk.android_cli_with_path(Some(&path)),
+            None,
+            "a non-executable file is skipped"
+        );
+        std::fs::set_permissions(bin.join("android"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        assert_eq!(
+            sdk.android_cli_with_path(Some(&path)),
+            Some(bin.join("android"))
+        );
+        let tools = sdk.root.join("cmdline-tools/latest/bin");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(tools.join("android"), b"#!/bin/sh\n").unwrap();
+        assert_eq!(
+            sdk.android_cli_with_path(Some(&path)),
+            Some(tools.join("android")),
+            "the SDK's own copy wins over PATH"
+        );
+    }
+
+    #[test]
     fn installer_prefers_the_android_cli_over_the_deprecated_sdkmanager() {
         let d = crate::testutil::Dir::new();
         let sdk = Sdk {
             root: d.path().to_path_buf(),
         };
-        assert_eq!(sdk.package_installer(), None);
+        assert_eq!(sdk.package_installer_with_path(None), None);
         let bin = d.path().join("cmdline-tools/latest/bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("sdkmanager"), b"#!/bin/sh\n").unwrap();
-        let only_legacy = sdk.package_installer().unwrap();
+        let only_legacy = sdk.package_installer_with_path(None).unwrap();
         assert!(matches!(only_legacy, Installer::SdkManager(_)));
         assert_eq!(only_legacy.name(), "sdkmanager");
         std::fs::write(bin.join("android"), b"#!/bin/sh\n").unwrap();
-        let both = sdk.package_installer().unwrap();
+        let both = sdk.package_installer_with_path(None).unwrap();
         assert!(
             matches!(both, Installer::AndroidCli(_)),
             "the new CLI wins when both exist"

@@ -112,7 +112,7 @@ fn wrap(items: &[String], width: usize) -> Vec<String> {
 }
 
 /// The human-readable table. Padding is applied before colouring so columns stay aligned.
-pub fn render(rows: &[Row], st: &Style, remote_known: bool) -> String {
+pub fn render(rows: &[Row], st: &Style, remote_error: Option<&str>) -> String {
     let use_w = rows
         .iter()
         .map(|r| r.reference.len())
@@ -168,10 +168,10 @@ pub fn render(rows: &[Row], st: &Style, remote_known: bool) -> String {
     out.push('\n');
     out.push_str(&st.dim("e.g. android:37-google_apis_playstore."));
     out.push('\n');
-    if !remote_known {
-        out.push_str(&st.yellow(
-            "note: could not read Google's repository (offline, or no `android` CLI), so only installed images are shown.",
-        ));
+    if let Some(reason) = remote_error {
+        out.push_str(&st.yellow(&format!(
+            "note: could not read Google's repository ({reason}), so only installed images are shown."
+        )));
         out.push('\n');
     }
     out
@@ -189,7 +189,7 @@ pub fn run(api: Option<u32>, all: bool, json: bool) -> Result<i32> {
     );
     let remote = sdk.list_remote_images(&pattern);
     let rows = build_rows(
-        remote.as_deref().unwrap_or(&[]),
+        remote.as_deref().map_or(&[][..], |r| r),
         &sdk.system_images(),
         abi,
         all,
@@ -213,12 +213,13 @@ pub fn run(api: Option<u32>, all: bool, json: bool) -> Result<i32> {
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "abi": abi,
-                "repository_read": remote.is_some(),
+                "repository_read": remote.is_ok(),
                 "versions": out,
             }))?
         );
     } else {
-        print!("{}", render(&rows, &Style::stdout(), remote.is_some()));
+        let reason = remote.as_ref().err().map(|e| e.to_string());
+        print!("{}", render(&rows, &Style::stdout(), reason.as_deref()));
     }
     Ok(0)
 }
@@ -362,8 +363,8 @@ mod tests {
         let remote = parse_remote_images(LISTING);
         let inst = [installed(37, Some(0), "google_apis")];
         let rows = build_rows(&remote, &inst, "x86_64", true, None);
-        let plain = render(&rows, &Style { on: false }, true);
-        let styled = render(&rows, &Style { on: true }, true);
+        let plain = render(&rows, &Style { on: false }, None);
+        let styled = render(&rows, &Style { on: true }, None);
         assert!(!plain.contains('\x1b'));
         assert!(styled.contains("\x1b[32minstalled"), "installed is green");
         assert_eq!(
@@ -392,9 +393,10 @@ mod tests {
         }
         assert!(!plain.contains("could not read"));
         assert!(
-            render(&rows, &Style { on: false }, false).contains("only installed images are shown")
+            render(&rows, &Style { on: false }, Some("offline"))
+                .contains("(offline), so only installed images are shown")
         );
-        assert!(render(&[], &Style { on: false }, true).contains("(no matching Android versions)"));
+        assert!(render(&[], &Style { on: false }, None).contains("(no matching Android versions)"));
     }
 
     #[test]

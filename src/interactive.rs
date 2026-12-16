@@ -177,10 +177,12 @@ fn choose(
 
 fn android_images(sdk: &sdk::Sdk) -> Result<Vec<(String, Status)>> {
     eprintln!("Reading Google's SDK repository...");
-    let remote = sdk.list_remote_images("system-images/*");
-    if remote.is_none() {
-        eprintln!("Repository unavailable; showing installed images only.");
-    }
+    let remote = sdk
+        .list_remote_images("system-images/*")
+        .inspect_err(|e| {
+            eprintln!("Could not read the repository ({e}); showing installed images only.")
+        })
+        .ok();
     let rows = versions::build_rows(
         remote.as_deref().unwrap_or_default(),
         &sdk.system_images(),

@@ -773,9 +773,14 @@ fn discover_remote(sdk: &Sdk, installer: &crate::sdk::Installer, r: &ImageRef) -
     if !matches!(installer, crate::sdk::Installer::AndroidCli(_)) {
         return Discovery::Unknown;
     }
-    let Some(images) = sdk.list_remote_images(&format!("system-images/android-{}*", r.api)) else {
-        crate::log::vlog!("could not read the repository listing; guessing the package name");
-        return Discovery::Unknown;
+    let images = match sdk.list_remote_images(&format!("system-images/android-{}*", r.api)) {
+        Ok(images) => images,
+        Err(e) => {
+            crate::log::vlog!(
+                "could not read the repository listing ({e}); guessing the package name"
+            );
+            return Discovery::Unknown;
+        }
     };
     match crate::sdk::choose_remote(&images, r, crate::sdk::host_abi()) {
         Ok(img) => Discovery::Chosen(img),
@@ -945,7 +950,7 @@ pub fn ensure_package(
 fn package_tool(sdk: &Sdk) -> Result<crate::sdk::Installer> {
     sdk.package_installer().ok_or_else(|| {
         errors::with(errors::DEPENDENCY)(anyhow::anyhow!(
-            "no SDK package tool found under {}/cmdline-tools (looked for `android` and `sdkmanager`)\n\nInstall the Android command-line tools:\n  brew install --cask android-commandlinetools",
+            "no SDK package tool found (looked for `android` under {}/cmdline-tools or on PATH, and `sdkmanager`)\n\nInstall the Android command-line tools:\n  brew install --cask android-commandlinetools",
             sdk.root.display()
         ))
     })

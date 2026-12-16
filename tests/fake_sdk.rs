@@ -105,6 +105,14 @@ struct Fake {
     piddir: PathBuf,
 }
 
+/// The host `PATH` without directories holding an `android` CLI, which dorker would otherwise
+/// pick up in place of the fake SDK's (or in tests that need it to be missing).
+fn host_path() -> String {
+    let path = std::env::var_os("PATH").unwrap();
+    let dirs = std::env::split_paths(&path).filter(|d| !d.join("android").exists());
+    std::env::join_paths(dirs).unwrap().into_string().unwrap()
+}
+
 fn write_exec(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, body).unwrap();
@@ -150,11 +158,7 @@ impl Fake {
         c.args(args)
             .env(
                 "PATH",
-                format!(
-                    "{}/bin:{}",
-                    self.root.display(),
-                    std::env::var("PATH").unwrap()
-                ),
+                format!("{}/bin:{}", self.root.display(), host_path()),
             )
             .env("DORKER_HOME", &self.home)
             .env("DORKER_CONFIG", self.root.join("test-config.toml"))
@@ -782,7 +786,8 @@ fn pull_without_any_package_tool_explains_how_to_get_one() {
     assert_eq!(code(&out), 3, "{}", text(&out.stderr));
     let err = text(&out.stderr);
     assert!(err.contains("android-commandlinetools"), "{err}");
-    assert!(err.contains("`android` and `sdkmanager`"), "{err}");
+    assert!(err.contains("`android` under"), "{err}");
+    assert!(err.contains("or on PATH, and `sdkmanager`"), "{err}");
 }
 
 #[test]
@@ -1034,10 +1039,7 @@ fi
         let mut child = f
             .cmd(args)
             .current_dir(&f.root)
-            .env(
-                "PATH",
-                format!("{}:{}", f.root.display(), std::env::var("PATH").unwrap()),
-            )
+            .env("PATH", format!("{}:{}", f.root.display(), host_path()))
             .env("FAKE_LIST_FILE", &listing)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1267,9 +1269,38 @@ fn versions_still_works_when_the_repository_cannot_be_read() {
         "{table}"
     );
     assert!(table.contains("only installed images are shown"), "{table}");
+    assert!(
+        table.contains("sdk list` failed"),
+        "the note says why: {table}"
+    );
     let json: serde_json::Value =
         serde_json::from_slice(&f.run(&["versions", "--json"]).stdout).unwrap();
     assert_eq!(json["repository_read"], false);
+
+    std::fs::remove_file(f.sdk.join("cmdline-tools/latest/bin/android")).unwrap();
+    let table = text(&f.run(&["versions"]).stdout);
+    assert!(
+        table.contains("no `android` CLI under") && table.contains("or on PATH"),
+        "a missing CLI is named as the cause: {table}"
+    );
+}
+
+#[test]
+fn versions_reads_the_repository_with_an_android_cli_on_path() {
+    let _guard = serial();
+    let f = Fake::new("versions-path-cli", false);
+    // Google's standalone `android` CLI lives outside the SDK's cmdline-tools.
+    write_exec(&f.root.join("bin/android"), ANDROID_CLI);
+    let listing = repo_listing(&f);
+    let out = f
+        .cmd(&["versions"])
+        .env("FAKE_LIST_FILE", &listing)
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 0, "{}", text(&out.stderr));
+    let table = text(&out.stdout);
+    assert!(table.contains("android:37 "), "{table}");
+    assert!(!table.contains("only installed images"), "{table}");
 }
 
 #[test]
