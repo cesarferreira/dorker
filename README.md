@@ -95,6 +95,9 @@ dorker doctor
 dorker versions                  # installed and available to pull
 dorker pull android:35
 
+# Optional: pick Android and Android Auto versions and launch in the background
+dorker i                         # needs apkeep for new downloads
+
 # Boot a headless emulator and use it
 dorker run -d --name test android:35
 dorker ps
@@ -241,7 +244,8 @@ The second Enter launches in the background. Missing files are downloaded automa
 
 - **Running**: show the existing instance and ADB serial instead of launching a duplicate.
 - **Ready to launch**: start a clean instance from the cached image.
-- **Downloaded / not downloaded**: build first, fetching only missing files.
+- **Downloaded**: build from the local Android Auto bundle, then launch.
+- **Available**: download the bundle, build the image, then launch.
 
 `dorker i --rebuild` assembles a fresh image and launches a new instance without stopping
 any existing one. Use `dorker stop <instance-id>` to discard the launched instance;
